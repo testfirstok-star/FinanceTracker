@@ -20,6 +20,7 @@ import {
   SettingsIcon,
 } from './components/icons'
 import BackupRestoreControls from './components/BackupRestoreControls'
+import RecoveryBanner from './components/RecoveryBanner'
 import { getVisibleNavPages } from './lib/navPages'
 
 const NAV_ICONS: Record<string, (props: SVGProps<SVGSVGElement>) => ReactNode> = {
@@ -56,7 +57,10 @@ function Layout({ children }: { children: ReactNode }) {
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-6 pb-[calc(5rem+env(safe-area-inset-bottom))]">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 py-6 pb-[calc(5rem+env(safe-area-inset-bottom))]">
+        <RecoveryBanner />
+        {children}
+      </main>
       <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-ink/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
         <div className="mx-auto flex max-w-6xl px-[env(safe-area-inset-left)]">
           {navItems.map((item) => {

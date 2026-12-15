@@ -14,6 +14,10 @@ import type {
 import { hasTag, matchingSuggestionForCategory } from '../lib/tags'
 
 const STORAGE_KEY = 'finance-tracker-data-v1'
+/** Where unreadable saved data is parked so the app never overwrites it. */
+export const RECOVERY_KEY = 'finance-tracker-recovered-data'
+/** A copy of the data as it was just before the last Restore, so a restore can be undone. */
+export const PRE_RESTORE_KEY = 'finance-tracker-before-restore'
 
 export function newId(): string {
   return crypto.randomUUID()
@@ -100,11 +104,48 @@ function ensureRoleCategories(categories: Category[]): Category[] {
   return [...categories, ...missing.map((r) => ({ id: newId(), name: r.name, type: r.type, role: r.role }))]
 }
 
+/** Singapore shortcuts for the quick log. Each is added only if its category exists by name. */
+const SG_KEYWORDS: Array<[string, string]> = [
+  ['grab', 'Transport'],
+  ['gojek', 'Transport'],
+  ['mrt', 'Transport'],
+  ['ezlink', 'Transport'],
+  ['hawker', 'Dining'],
+  ['kopi', 'Dining'],
+  ['foodpanda', 'Dining'],
+  ['ntuc', 'Groceries'],
+  ['fairprice', 'Groceries'],
+  ['sheng siong', 'Groceries'],
+  ['cold storage', 'Groceries'],
+  ['shopee', 'Shopping'],
+  ['lazada', 'Shopping'],
+  ['taobao', 'Shopping'],
+  ['singtel', 'Utilities'],
+  ['sp bill', 'Utilities'],
+]
+
+/**
+ * One-time: adds the Singapore keyword pack. Runs once per device (flag in settings), so a keyword
+ * the user later deletes is never brought back, and an existing keyword is never changed.
+ */
+function addSgKeywords(keywords: Keyword[], categories: Category[], settings: AppSettings): { keywords: Keyword[]; settings: AppSettings } {
+  if (settings.sgKeywordsAdded) return { keywords, settings }
+  const added: Keyword[] = []
+  for (const [keyword, catName] of SG_KEYWORDS) {
+    if (keywords.some((k) => k.keyword === keyword)) continue
+    const cat = categories.find((c) => c.type === 'expense' && !c.archived && c.name.toLowerCase() === catName.toLowerCase())
+    if (!cat) continue
+    added.push({ id: newId(), keyword, categoryId: cat.id, type: 'expense' })
+  }
+  return { keywords: [...keywords, ...added], settings: { ...settings, sgKeywordsAdded: true } }
+}
+
 function defaultData(): AppData {
   const categories = ensureRoleCategories(defaultCategories())
+  const sg = addSgKeywords(defaultKeywords(categories), categories, {})
   return {
     categories,
-    keywords: defaultKeywords(categories),
+    keywords: sg.keywords,
     accounts: [],
     recurringExpenses: [],
     transactions: [],
@@ -113,7 +154,7 @@ function defaultData(): AppData {
     investmentValues: [],
     loans: [],
     loanTransactions: [],
-    settings: {},
+    settings: sg.settings,
   }
 }
 
@@ -228,9 +269,10 @@ export function loadData(): AppData {
     const recurringExpenses = migrateFixedItems(parsed.fixedItems, parsed.recurringExpenses ?? [])
     const accounts = migrateAccountKind(migrateAccountTags(parsed.accounts ?? []))
     const portfolios = migrateCurrentValueToLog(parsed.investmentAccounts ?? [], parsed.investmentValues ?? [])
+    const sg = addSgKeywords(parsed.keywords ?? [], categories, parsed.settings ?? {})
     return {
       categories,
-      keywords: parsed.keywords ?? [],
+      keywords: sg.keywords,
       accounts,
       recurringExpenses: syncRecurringCategoryTags(recurringExpenses, categories),
       transactions: parsed.transactions ?? [],
@@ -239,13 +281,49 @@ export function loadData(): AppData {
       investmentValues: portfolios.values,
       loans: parsed.loans ?? [],
       loanTransactions: parsed.loanTransactions ?? [],
-      settings: migrateDefaultRecurringAccount(parsed.settings ?? {}, accounts),
+      settings: migrateDefaultRecurringAccount(sg.settings, accounts),
     }
   } catch {
+    // The saved data can't be read. Park the raw text somewhere safe BEFORE the app starts fresh,
+    // because the fresh (empty) data is saved straight away and would otherwise overwrite it.
+    // An earlier parked copy is never replaced.
+    try {
+      if (!localStorage.getItem(RECOVERY_KEY)) localStorage.setItem(RECOVERY_KEY, raw)
+    } catch {
+      // Storage is full or blocked — nothing more can be done here; the banner still shows.
+    }
     return defaultData()
   }
 }
 
+/** The unreadable data parked by loadData, if any. */
+export function getRecoveredRaw(): string | null {
+  return localStorage.getItem(RECOVERY_KEY)
+}
+
+export function clearRecoveredRaw(): void {
+  localStorage.removeItem(RECOVERY_KEY)
+}
+
+let saveFailureShown = false
+
 export function saveData(data: AppData): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+  } catch {
+    // Usually storage is full. Say so once rather than silently losing every new entry.
+    if (!saveFailureShown) {
+      saveFailureShown = true
+      alert("Couldn't save — your phone's storage for this app is full or blocked. Tap Backup now so nothing is lost.")
+    }
+  }
+}
+
+/** Asks the browser not to clear this app's storage when the phone runs low. Harmless if refused. */
+export function requestPersistentStorage(): void {
+  try {
+    void navigator.storage?.persist?.()
+  } catch {
+    // Not supported — nothing to do.
+  }
 }

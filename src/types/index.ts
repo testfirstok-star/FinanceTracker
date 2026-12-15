@@ -188,6 +188,10 @@ export interface AppSettings {
    * the Expenses page, so transfers are visible next to the account they relate to.
    */
   investmentTransferAccountId?: string
+  /** When the last Backup was downloaded (ms since epoch). Drives the weekly backup reminder. */
+  lastBackupAt?: number
+  /** Set once the Singapore keyword pack has been added, so removed keywords are never re-added. */
+  sgKeywordsAdded?: boolean
 }
 
 export interface AppData {

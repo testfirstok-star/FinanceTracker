@@ -12,29 +12,52 @@ export interface ParseError {
   error: string
 }
 
-const NUMBER_TOKEN = /^\$?(\d+(?:[.,]\d{1,2})?)$/
-const ANY_NUMBER = /\$?\d+(?:[.,]\d{1,2})?/
+/**
+ * One amount token: "12", "12.50", "$12", "1,200", "1,200.50", or "12,50" (comma as decimal).
+ * A comma followed by exactly three digits is a thousands separator, so "1,200" is 1200, not 1.20.
+ */
+const NUMBER_TOKEN = /^\$?(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{1,2})?)$/
 
 function parseAmount(token: string): number {
-  return parseFloat(token.replace('$', '').replace(',', '.'))
+  const t = token.replace('$', '')
+  if (/,\d{3}(?:\D|$)/.test(t)) return parseFloat(t.replace(/,/g, ''))
+  return parseFloat(t.replace(',', '.'))
 }
 
-/** Pulls an amount out of free text and returns the remaining description. */
+/**
+ * Pulls the amount out of free text and returns the rest as the description.
+ * A "$" token wins; otherwise the LAST number is the amount, so "2 coffees 9.50" is $9.50 with
+ * "2 coffees" kept as the description. A lone leading number still works: "12 lunch".
+ */
 function extractAmount(text: string): { amount: number; description: string } | null {
-  const tokens = text.trim().split(/\s+/)
-  if (tokens.length === 0) return null
+  const tokens = text.trim().split(/\s+/).filter(Boolean)
+  const numberIdx = tokens.map((t, i) => (NUMBER_TOKEN.test(t) ? i : -1)).filter((i) => i >= 0)
+  if (numberIdx.length === 0) {
+    // Last resort: a number glued to a word, like "lunch12".
+    const match = text.match(/\$?\d+(?:\.\d{1,2})?/)
+    if (!match) return null
+    return { amount: parseAmount(match[0]), description: text.replace(match[0], ' ').replace(/\s+/g, ' ').trim() }
+  }
+  const dollarIdx = numberIdx.find((i) => tokens[i].startsWith('$'))
+  const idx = dollarIdx ?? numberIdx[numberIdx.length - 1]
+  return {
+    amount: parseAmount(tokens[idx]),
+    description: tokens.filter((_, i) => i !== idx).join(' ').trim(),
+  }
+}
 
-  if (NUMBER_TOKEN.test(tokens[0])) {
-    return { amount: parseAmount(tokens[0]), description: tokens.slice(1).join(' ').trim() }
-  }
-  if (tokens.length > 1 && NUMBER_TOKEN.test(tokens[tokens.length - 1])) {
-    return { amount: parseAmount(tokens[tokens.length - 1]), description: tokens.slice(0, -1).join(' ').trim() }
-  }
-  const match = text.match(ANY_NUMBER)
-  if (match) {
-    return { amount: parseAmount(match[0]), description: text.replace(match[0], '').trim() }
-  }
-  return null
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Whole-word match, so "bus" doesn't fire on "business" or "rent" on "parents".
+ * A plain plural still matches: "coffees" finds "coffee", "buses" finds "bus".
+ */
+function matchesKeyword(lowerDesc: string, keyword: string): boolean {
+  const kw = keyword.trim().toLowerCase()
+  if (!kw) return false
+  return new RegExp(`(^|[^a-z0-9])${escapeRegExp(kw)}(s|es)?([^a-z0-9]|$)`).test(lowerDesc)
 }
 
 /**
@@ -57,7 +80,7 @@ export function parseChatEntry(
   const lowerDesc = extracted.description.toLowerCase()
   let best: Keyword | null = null
   for (const kw of keywords) {
-    if (lowerDesc.includes(kw.keyword) && (!best || kw.keyword.length > best.keyword.length)) {
+    if (matchesKeyword(lowerDesc, kw.keyword) && (!best || kw.keyword.length > best.keyword.length)) {
       best = kw
     }
   }
